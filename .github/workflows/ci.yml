@@ -45,6 +45,7 @@ jobs:
         with:
           python-version: '3.12'
       - run: python -m pip install -r packages/flutter/tool/requirements.txt
+      - run: python packages/flutter/tool/test_font_equivalence.py
       - run: python packages/flutter/tool/generate.py --check
       - run: python packages/flutter/tool/test_fonts.py
       - run: flutter pub get

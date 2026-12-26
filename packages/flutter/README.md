@@ -113,6 +113,7 @@ From the repository root, use Python 3.10 or newer and the Flutter SDK:
 python3 -m venv /tmp/coolicons-fonts
 /tmp/coolicons-fonts/bin/python -m pip install -r packages/flutter/tool/requirements.txt
 /tmp/coolicons-fonts/bin/python packages/flutter/tool/generate.py
+/tmp/coolicons-fonts/bin/python packages/flutter/tool/test_font_equivalence.py
 /tmp/coolicons-fonts/bin/python packages/flutter/tool/generate.py --check
 /tmp/coolicons-fonts/bin/python packages/flutter/tool/test_fonts.py
 cd packages/flutter
@@ -125,7 +126,7 @@ The generator checks the SVG fingerprints in the manifest, expands source stroke
 
 `tool/codepoints.json` is append-only. Never reassign existing codepoints, including those belonging to removed icons. First layers retain the original registry; second layers use supplementary Private Use Area codepoints. Fonts include the source copyright and MIT license metadata.
 
-`--check` regenerates into a temporary directory and compares outputs without modifying the checkout. The Python verification checks every mapped layer and compares decoded font outlines against source SVGs using an independent renderer. Flutter tests cover the public properties, source manifest and SVG rendering comparisons. For a raster comparison of the entire catalog, run:
+`--check` regenerates into a temporary directory without modifying the checkout. It compares generated source files byte for byte and validates font metadata and decoded outlines. Skia may produce different contour sequences across platforms, so differing outlines are checked against a 0.05 font-unit bounds tolerance and compared using an independent renderer at 384 px with a 0.005% mean grayscale error limit. The Python verification checks every mapped layer and compares decoded font outlines against source SVGs using an independent renderer. Flutter tests cover the public properties, source manifest and SVG rendering comparisons. For a raster comparison of the entire catalog, run:
 
 ```sh
 COOLICONS_FULL_VISUAL=1 flutter test test/source_parity_test.dart

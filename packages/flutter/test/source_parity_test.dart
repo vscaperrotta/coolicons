@@ -214,7 +214,10 @@ String _svg(String name, CooliconsVariant variant, CooliconsRadius radius,
     const accent = Color(0xCCDC4520);
     final color = secondary ? accent : primary;
     final opacity = color.a * 0.7 * (secondary ? 0.65 : 1);
-    final hex = color.toARGB32().toRadixString(16).padLeft(8, '0').substring(2);
+    final hex = [color.r, color.g, color.b]
+        .map((channel) =>
+            (channel * 255).round().toRadixString(16).padLeft(2, '0'))
+        .join();
     path = path.replaceAll(RegExp(r' (?:fill|stroke)-opacity="[^"]*"'), '');
     return path.replaceAll('currentColor', '#$hex').replaceFirst(
         '/>', ' ${stroke ? 'stroke' : 'fill'}-opacity="$opacity"/>');

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compile all source SVGs into layered, deterministic Flutter icon fonts.
+"""Compile all source SVGs into layered Flutter icon fonts.
 
 Python >=3.10; install tool/requirements.txt. Run from any directory.
 Codepoints are append-only. Layer 0 uses the original BMP registry; layer 1
@@ -17,12 +17,15 @@ from tempfile import TemporaryDirectory
 import xml.etree.ElementTree as ET
 
 from fontTools.fontBuilder import FontBuilder
+from fontTools.pens.boundsPen import BoundsPen
 from fontTools.pens.t2CharStringPen import T2CharStringPen
 from fontTools.pens.roundingPen import RoundingPen
+from fontTools.pens.recordingPen import RecordingPen
 from fontTools.pens.svgPathPen import SVGPathPen
 from fontTools.misc.roundTools import otRound
 from fontTools.pens.transformPen import TransformPen
 from fontTools.svgLib.path import parse_path
+from fontTools.ttLib import TTFont
 import pathops
 import cffsubr
 from PIL import Image, ImageChops, ImageStat
@@ -38,6 +41,8 @@ SECONDARY_BASE = 0xF0000
 STROKE = {"stroke": "currentColor", "stroke-width": "2", "stroke-linecap": "round", "stroke-linejoin": "round"}
 PAINTS = [STROKE, {**STROKE, "stroke-opacity": "0.4"}, {"fill": "currentColor"}, {"fill": "currentColor", "fill-opacity": "0.2"}, {"fill": "currentColor", "fill-opacity": "0.4"}]
 OPACITY = (1, 0.4, 1, 0.2, 0.4)
+MAX_PLATFORM_RASTER_ERROR = 0.00005
+MAX_PLATFORM_BOUNDS_ERROR = 0.05
 
 
 def dart_name(name):
@@ -80,6 +85,56 @@ def _raster(path):
     source = '<svg width="384" height="384" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">' + path + '</svg>'
     png = resvg_py.svg_to_bytes(source, background='#ffffff', skip_system_fonts=True)
     return Image.open(BytesIO(png)).convert('L')
+
+
+def equivalent_fonts(expected_path, actual_path):
+    """Compare font metadata and decoded outlines across Skia platforms."""
+    with TTFont(expected_path) as expected, TTFont(actual_path) as actual:
+        if set(expected.reader.tables) != set(actual.reader.tables):
+            return False
+        for table in expected.reader.tables:
+            if table not in ('head', 'CFF ') and expected.reader[table] != actual.reader[table]:
+                return False
+        for key in expected['head'].__dict__:
+            if key != 'checkSumAdjustment' and getattr(expected['head'], key) != getattr(actual['head'], key):
+                return False
+        if expected.getGlyphOrder() != actual.getGlyphOrder():
+            return False
+
+        expected_cff, actual_cff = expected['CFF '].cff, actual['CFF '].cff
+        if (expected_cff.major, expected_cff.minor, expected_cff.fontNames) != (actual_cff.major, actual_cff.minor, actual_cff.fontNames):
+            return False
+        expected_top, actual_top = expected_cff.topDictIndex[0], actual_cff.topDictIndex[0]
+        offsets = {'charset', 'CharStrings', 'Private'}
+        if {k: v for k, v in expected_top.rawDict.items() if k not in offsets} != {k: v for k, v in actual_top.rawDict.items() if k not in offsets}:
+            return False
+        if {k: v for k, v in expected_top.Private.rawDict.items() if k != 'Subrs'} != {k: v for k, v in actual_top.Private.rawDict.items() if k != 'Subrs'}:
+            return False
+
+        expected_glyphs, actual_glyphs = expected.getGlyphSet(), actual.getGlyphSet()
+        for name in expected.getGlyphOrder():
+            first, second = RecordingPen(), RecordingPen()
+            expected_glyphs[name].draw(first)
+            actual_glyphs[name].draw(second)
+            if first.value == second.value:
+                continue
+            outlines = []
+            bounds = []
+            for glyph in (expected_glyphs[name], actual_glyphs[name]):
+                bounds_pen = BoundsPen(None)
+                glyph.draw(bounds_pen)
+                bounds.append(bounds_pen.bounds)
+                pen = SVGPathPen(None)
+                glyph.draw(TransformPen(pen, (0.01, 0, 0, -0.01, 0, 24)))
+                outlines.append(_raster('<path d="' + pen.getCommands() + '" fill="#000000"/>'))
+            if (bounds[0] is None) != (bounds[1] is None):
+                return False
+            if bounds[0] is not None and any(abs(a - b) > MAX_PLATFORM_BOUNDS_ERROR for a, b in zip(bounds[0], bounds[1])):
+                return False
+            error = ImageStat.Stat(ImageChops.difference(*outlines)).mean[0] / 255
+            if error >= MAX_PLATFORM_RASTER_ERROR:
+                return False
+        return True
 
 
 def _normalize_stroke(outline, d):
@@ -243,11 +298,19 @@ if __name__ == "__main__":
             for relative in ("pubspec.yaml", "tool/codepoints.json"):
                 shutil.copyfile(original / relative, PACKAGE / relative)
             main()
-            changed = [str(file.relative_to(PACKAGE)) for file in PACKAGE.rglob("*") if file.is_file()
-                       and (not (original / file.relative_to(PACKAGE)).exists()
-                            or file.read_bytes() != (original / file.relative_to(PACKAGE)).read_bytes())]
+            changed = []
+            for file in PACKAGE.rglob("*"):
+                if not file.is_file():
+                    continue
+                relative = file.relative_to(PACKAGE)
+                expected = original / relative
+                if not expected.exists():
+                    changed.append(str(relative))
+                elif file.read_bytes() != expected.read_bytes():
+                    if relative.parent != Path('fonts') or file.suffix != '.otf' or not equivalent_fonts(expected, file):
+                        changed.append(str(relative))
             if changed:
                 parser.exit(1, "Regeneration differs: " + ", ".join(changed) + "\n")
-            print("All generated files are up to date")
+            print("Generated files are up to date; font outlines match within platform tolerance")
     else:
         main()
