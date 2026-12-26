@@ -10,7 +10,11 @@ class CooliconsGallery extends StatelessWidget {
   Widget build(BuildContext context) => MaterialApp(
         title: 'Coolicons for Flutter',
         theme: ThemeData(colorSchemeSeed: const Color(0xFF245C4B)),
-        home: const _Gallery(),
+        home: LayoutBuilder(
+          builder: (context, constraints) => constraints.biggest.isEmpty
+              ? const SizedBox.shrink()
+              : const _Gallery(),
+        ),
       );
 }
 
@@ -90,7 +94,7 @@ class _GalleryState extends State<_Gallery> {
                         value: _customize,
                         onChanged: (value) =>
                             setState(() => _customize = value)),
-                    const Text('Custom secondary paint'),
+                    const Flexible(child: Text('Custom secondary paint')),
                   ]),
                   if (_customize)
                     SizedBox(
